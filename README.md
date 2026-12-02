@@ -76,7 +76,7 @@ v5.0.0 and `actions/deploy-pages` v5.0.1 release tags resolve to the full commit
 pins in the workflow.
 
 The toolchain pins are [Bun 1.4.5](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.5)
-and [Playwright 1.65.1](https://github.com/microsoft/playwright/releases/tag/v1.65.1).
+and [Playwright 1.65.2](https://github.com/microsoft/playwright/releases/tag/v1.65.2).
 
 The Pages job records the exact `dist/` file hashes and publishes the verified
 directory. A separate weekly Monday and manual workflow checks the publicly
