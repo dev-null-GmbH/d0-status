@@ -1,3 +1,5 @@
+import { constants } from "node:crypto";
+
 export type Observation = {
   id: string;
   title: string;
@@ -105,6 +107,7 @@ export async function observe(
   try {
     const response = await fetcher(target.url, {
       redirect: "error",
+      tls: { minVersion: constants.TLS1_3_VERSION, ecdhCurve: "X25519MLKEM768" },
       signal: AbortSignal.timeout(5000),
       headers: {
         Accept: "application/json",
