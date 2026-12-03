@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   observe,
   render,
@@ -8,6 +11,42 @@ import {
 } from "./status";
 
 describe("public probes", () => {
+  test("a verified HTTPS observation requires hybrid key exchange", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "d0-probe-tls-"));
+    try {
+      const certFile = join(dir, "server.crt");
+      const keyFile = join(dir, "server.key");
+      const issued = Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "ec",
+        "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+        "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+        "-keyout", keyFile, "-out", certFile], { stdout: "ignore", stderr: "ignore" });
+      expect(issued.exitCode).toBe(0);
+      const cert = readFileSync(certFile);
+      const key = readFileSync(keyFile);
+      for (const group of ["X25519MLKEM768", "X25519", "P-256"]) {
+        let requests = 0;
+        const server = Bun.serve({
+          hostname: "127.0.0.1", port: 0,
+          tls: { cert, key, ecdhCurve: group },
+          fetch() { requests++; return new Response(null, { status: 204 }); },
+        });
+        try {
+          const fetcher = ((url, options) => fetch(url, {
+            ...options, tls: { ...options?.tls, ca: cert },
+          })) as typeof fetch;
+          const result = await observe({ ...targets[0], url: server.url.toString() }, fetcher);
+          const hybrid = group === "X25519MLKEM768";
+          expect(result.result).toBe(hybrid ? "responding" : "check_failed");
+          expect(requests).toBe(hybrid ? 1 : 0);
+        } finally {
+          await server.stop(true);
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("only exact identity contracts count; redirects and credentials are never used", async () => {
     for (const target of targets) {
       const fetcher = (async (url: string, init: RequestInit) => {
