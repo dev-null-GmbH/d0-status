@@ -10,15 +10,17 @@ reads, incident validation, and safe rendering. `bun run build.ts --fixture`
 builds an offline preview in `dist/` with deliberately unverified observations.
 `bun run test:browser` checks Chromium at 375 and 1280 pixels, keyboard access,
 and stale observation behavior (install Chromium with `bunx playwright install chromium`).
-`bun run build.ts` performs ten public GETs, each with a five-second deadline and
+`bun run build.ts` performs eleven public GETs, each with a five-second deadline and
 a 64 KiB metadata limit. It performs no customer operation or load test.
 
 The public contracts checked are the customer console's process health, the
-canonical identity discovery contract, and each product/environment's OAuth
-resource metadata. No customer action, database integrity, native resource,
-payment, or tax transmission is inferred from them. Failed observations are
-not automatically described as confirmed incidents. Observations expire after
-fifteen minutes, including when the scheduler or publication fails.
+canonical identity discovery contract, each product/environment's OAuth
+resource metadata, and the public S3 gateway. That endpoint must return HTTP
+403 with an S3 `AccessDenied` XML response to an anonymous GET. This measures
+gateway reachability. Signed reads, writes, and customer operations are outside
+these checks. Confirmed incidents are reported separately from observations.
+Observations expire after fifteen minutes, including when the scheduler or
+publication fails.
 
 ## Independent publication
 
@@ -63,11 +65,10 @@ customer names, request bodies, private hostnames, tokens, or internal logs.
 An approved push publishes immediately; scheduled observation runs preserve
 the same incident source.
 
-The workflow requests runs every ten minutes, but this is not a reliable cadence
-or an uptime guarantee. Six recent scheduled runs on 2026-10-15 and 2026-10-16
-were separated by 131 to 322 minutes. GitHub can delay or drop scheduled runs;
-the visible age check then marks status unknown after fifteen minutes. Reliable
-ten-minute observation cadence remains an open requirement.
+The workflow requests runs every ten minutes. The eight most recent scheduled
+runs observed on 2026-12-11 were roughly 8 hours 31 minutes to 17 hours 5 minutes
+apart. GitHub can delay or drop scheduled runs. The page marks observations
+unknown after fifteen minutes.
 
 Toolchain qualification on 2026-10-15 used Bun 1.4.3 and the same
 checkout/setup-bun pins as the qualified web toolchain. Playwright 1.64.1 was verified against its official

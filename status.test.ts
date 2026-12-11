@@ -10,6 +10,8 @@ import {
   type Snapshot,
 } from "./status";
 
+const accessDeniedXML = '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><Resource>/</Resource><RequestId>fixture</RequestId></Error>';
+
 describe("public probes", () => {
   test("a verified HTTPS observation requires hybrid key exchange", async () => {
     const dir = mkdtempSync(join(tmpdir(), "d0-probe-tls-"));
@@ -47,29 +49,57 @@ describe("public probes", () => {
     }
   });
 
-  test("only exact identity contracts count; redirects and credentials are never used", async () => {
+  test("only exact endpoint contracts count; redirects and credentials are never used", async () => {
     for (const target of targets) {
       const fetcher = (async (url: string, init: RequestInit) => {
         expect(url).toBe(target.url);
+        expect(init.method).toBe("GET");
+        expect(init.credentials).toBe("omit");
         expect(init.redirect).toBe("error");
         expect(init.signal).toBeInstanceOf(AbortSignal);
-        expect(new Headers(init.headers).get("Authorization")).toBeNull();
-        return target.expectedStatus === 204
-          ? new Response(null, { status: 204 })
-          : Response.json(
-              "resource" in target
-                ? {
-                    resource: target.resource,
-                    authorization_servers: ["https://auth.d0.eu"],
-                  }
-                : {
-                    issuer: "https://auth.d0.eu",
-                    jwks_uri: "https://auth.d0.eu/oauth2/jwks",
-                  },
-            );
+        const headers = new Headers(init.headers);
+        expect(headers.get("Authorization")).toBeNull();
+        expect(headers.get("Cookie")).toBeNull();
+        if (target.expectedStatus === 403) {
+          expect(headers.get("Accept")).toBe("application/xml");
+          return new Response(accessDeniedXML, {
+            status: 403,
+            headers: { "content-type": "application/xml; charset=UTF-8" },
+          });
+        }
+        if (target.expectedStatus === 204) return new Response(null, { status: 204 });
+        return Response.json(
+          "resource" in target
+            ? {
+                resource: target.resource,
+                authorization_servers: ["https://auth.d0.eu"],
+              }
+            : {
+                issuer: "https://auth.d0.eu",
+                jwks_uri: "https://auth.d0.eu/oauth2/jwks",
+              },
+        );
       }) as typeof fetch;
       expect((await observe(target, fetcher)).result).toBe("responding");
     }
+  });
+  test("a generic 403 or invalid S3 response stays unverified", async () => {
+    const target = targets.find((value) => value.id === "s3")!;
+    const xml = { "content-type": "application/xml" };
+    for (const response of [
+      new Response("Forbidden", { status: 403, headers: xml }),
+      new Response(accessDeniedXML, { status: 403, headers: { "content-type": "text/html" } }),
+      new Response(accessDeniedXML.replace("AccessDenied", "SignatureDoesNotMatch"), { status: 403, headers: xml }),
+      new Response(`<html>${accessDeniedXML}</html>`, { status: 403, headers: xml }),
+      new Response(accessDeniedXML.replace("</Error>", ""), { status: 403, headers: xml }),
+      new Response(accessDeniedXML.replace("Access Denied", "x".repeat(65536)), { status: 403, headers: xml }),
+    ]) {
+      const observation = await observe(target, (async () => response) as typeof fetch);
+      expect(observation.result).toBe("check_failed");
+      expect(observation.reason).toBe("invalid_metadata");
+    }
+    const response = new Response(accessDeniedXML, { status: 503, headers: xml });
+    expect((await observe(target, (async () => response) as typeof fetch)).reason).toBe("unexpected_status");
   });
   test("cross-environment metadata, oversized or malformed responses, and failures stay unverified", async () => {
     const target = targets.find((value) => value.id === "accounting-test")!;

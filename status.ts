@@ -42,6 +42,13 @@ export const targets = [
     url: "https://auth.d0.eu/.well-known/openid-configuration",
     expectedStatus: 200,
   },
+  {
+    id: "s3",
+    title: "S3 gateway",
+    environment: "production" as const,
+    url: "https://s3.d0.eu/",
+    expectedStatus: 403,
+  },
   ...(["production", "test"] as const).flatMap((environment) =>
     products.map((product) => {
       const origin =
@@ -63,15 +70,23 @@ export const targets = [
   ),
 ];
 
-async function boundedJSON(response: Response): Promise<unknown> {
+const s3AccessDenied =
+  /^(?:<\?xml version="1\.0" encoding="UTF-8"\?>\s*)?<Error>\s*<Code>AccessDenied<\/Code>(?:\s*<(Message|Resource|RequestId|HostId)>[^<>&]*<\/\1>)*\s*<\/Error>$/;
+
+async function boundedBody(
+  response: Response,
+  contentType: string,
+): Promise<string> {
   if (
     response.headers
       .get("content-type")
       ?.split(";", 1)[0]
       .trim()
-      .toLowerCase() !== "application/json"
-  )
+      .toLowerCase() !== contentType
+  ) {
+    await response.body?.cancel();
     throw new Error("content type");
+  }
   const reader = response.body?.getReader();
   if (!reader) throw new Error("missing body");
   const chunks: Uint8Array[] = [];
@@ -84,7 +99,7 @@ async function boundedJSON(response: Response): Promise<unknown> {
       if (length > 65536) throw new Error("oversized metadata");
       chunks.push(value);
     }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return Buffer.concat(chunks).toString("utf8");
   } finally {
     await reader.cancel();
   }
@@ -106,11 +121,14 @@ export async function observe(
   };
   try {
     const response = await fetcher(target.url, {
+      method: "GET",
+      credentials: "omit",
       redirect: "error",
       tls: { minVersion: constants.TLS1_3_VERSION, ecdhCurve: "X25519MLKEM768" },
       signal: AbortSignal.timeout(5000),
       headers: {
-        Accept: "application/json",
+        Accept:
+          target.expectedStatus === 403 ? "application/xml" : "application/json",
         "User-Agent": "d0-public-status/1.0",
       },
     });
@@ -118,9 +136,16 @@ export async function observe(
       await response.body?.cancel();
       return { ...result, reason: "unexpected_status" };
     }
-    if (target.expectedStatus === 200) {
+    if (target.expectedStatus === 403) {
       result.reason = "invalid_metadata";
-      const body = await boundedJSON(response);
+      const body = await boundedBody(response, "application/xml");
+      if (!s3AccessDenied.test(body.trim()))
+        return result;
+    } else if (target.expectedStatus === 200) {
+      result.reason = "invalid_metadata";
+      const body: unknown = JSON.parse(
+        await boundedBody(response, "application/json"),
+      );
       if (!body || typeof body !== "object" || Array.isArray(body))
         return result;
       const value = body as Record<string, unknown>;
@@ -219,11 +244,11 @@ ${(["production", "test"] as const)
         .filter((item) => item.environment === environment)
         .map(
           (item) =>
-            `<article><div class="card-heading"><h3>${e(item.title)}</h3><span class="badge ${item.result}" data-result="${item.result}">Last check: ${item.result === "responding" ? "responding" : "not verified"}</span></div><p>${item.id === "console" ? "Public web process check." : "Public identity metadata check."}</p><a class="endpoint" href="${e(item.url)}">View checked endpoint <span aria-hidden="true">↗</span></a></article>`,
+            `<article><div class="card-heading"><h3>${e(item.title)}</h3><span class="badge ${item.result}" data-result="${item.result}">Last check: ${item.result === "responding" ? "responding" : "not verified"}</span></div><p>${item.id === "console" ? "Public web process check." : item.id === "s3" ? "Anonymous S3 gateway response." : "Public identity metadata check."}</p><a class="endpoint" href="${e(item.url)}">View checked endpoint <span aria-hidden="true">↗</span></a></article>`,
         )
         .join("")}</div></section>`,
   )
   .join("")}
 <section aria-labelledby="incidents-heading"><h2 id="incidents-heading">Confirmed incidents</h2>${snapshot.incidents.length ? snapshot.incidents.map((item) => `<article class="incident"><div class="card-heading"><h3>${e(item.title)}</h3><span class="badge">${e(item.status)}</span></div><p>${e(item.message)}</p><p class="timestamp">${e(item.components.join(", "))} · Updated <time datetime="${e(item.updated_at)}">${e(item.updated_at)}</time></p></article>`).join("") : `<p>No confirmed incidents were recorded in this publication. This does not establish that every service is available.</p>`}</section>
-<section class="scope" aria-labelledby="scope-heading"><h2 id="scope-heading">What these checks cover</h2><p>A responding endpoint confirms its public HTTP contract at the recorded time. It does not prove a customer action, payment, tax submission, document validation, or customer resource is available. A failed check is an observation; confirmed incidents are published separately.</p><p>S3 buckets and Kubernetes clusters have customer-specific endpoints. Check their resource state in the <a href="https://d0.eu/developers">customer console</a>. Product capabilities and activation requirements remain in the <a href="https://d0.eu/docs">API documentation</a>.</p><p>Checks are scheduled every ten minutes. Delayed or missing checks become unknown after fifteen minutes. Scheduling and hosting can fail independently; timestamps remain visible. No uptime percentage or high-availability promise is inferred.</p></section></main><footer>/dev/null GmbH · No customer data or credentials are used by these public checks.</footer></body></html>`;
+<section class="scope" aria-labelledby="scope-heading"><h2 id="scope-heading">What these checks cover</h2><p>A responding endpoint confirms its public HTTP contract at the recorded time. It does not prove a customer action, payment, tax submission, document validation, or customer resource is available. A failed check is an observation; confirmed incidents are published separately.</p><p>The S3 gateway check verifies the response to an anonymous GET. Check the state of individual S3 buckets and Kubernetes clusters in the <a href="https://d0.eu/developers">customer console</a>. Product capabilities and activation requirements remain in the <a href="https://d0.eu/docs">API documentation</a>.</p><p>Checks are scheduled every ten minutes. Delayed or missing checks become unknown after fifteen minutes. Scheduling and hosting can fail independently; timestamps remain visible. No uptime percentage or high-availability promise is inferred.</p></section></main><footer>/dev/null GmbH · No customer data or credentials are used by these public checks.</footer></body></html>`;
 }
