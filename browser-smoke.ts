@@ -1,5 +1,6 @@
 import { chromium } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
+import { targets } from "./status";
 const root = import.meta.dirname;
 await mkdir("build-reports", { recursive: true });
 const allowed = new Set([
@@ -38,6 +39,7 @@ try {
       throw new Error("horizontal overflow");
     if ((await page.getByRole("heading", { level: 1 }).count()) !== 1)
       throw new Error("missing main heading");
+    await page.getByRole("heading", { name: "S3 gateway" }).waitFor();
     await page.keyboard.press("Tab");
     if (
       await page
@@ -56,11 +58,11 @@ try {
   });
   await page.reload();
   await page.locator("#freshness.stale").waitFor();
-  if ((await page.locator(".badge.stale").count()) !== 10)
+  if ((await page.locator(".badge.stale").count()) !== targets.length)
     throw new Error("stale observations still look current");
   if (errors.length) throw new Error(errors.join("\n"));
   console.log(
-    "Chromium PASS: 375/1280, no overflow, keyboard skip link, all10 stale badges, no JS/CSP errors.",
+    `Chromium PASS: 375/1280, no overflow, keyboard skip link, S3 gateway card, all ${targets.length} stale badges, no JS/CSP errors.`,
   );
 } finally {
   await browser.close();
